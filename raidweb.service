@@ -1,0 +1,16 @@
+[Unit]
+Description=RAID storage management console
+After=local-fs.target
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/raidweb.env
+ExecStart=/usr/bin/node /opt/raidweb/server.js
+Restart=on-failure
+UMask=0077
+PrivateTmp=true
+ProtectHome=true
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

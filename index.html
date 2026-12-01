@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>盘栈 · 存储管理</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f7f8;color:#172b30;font:16px/1.6 "Source Sans 3","Microsoft YaHei",sans-serif}header{background:#10383b;color:white;padding:16px max(5vw,20px);display:flex;align-items:center;gap:14px}header b{font-size:23px}header span{color:#b5d6d3}.logo{width:32px;height:30px;background:repeating-linear-gradient(0deg,#88e1bb 0 6px,transparent 6px 10px);border-radius:4px}main{max-width:1080px;margin:40px auto;padding:0 20px}h1{font-size:32px;margin:0}h2{font-size:20px;margin:0}section,dialog{background:white;border:1px solid #d7e2e2;border-radius:12px;padding:24px;margin:18px 0}dialog{margin:auto;max-width:min(560px,94vw);max-height:90vh;color:inherit}dialog::backdrop{background:#0d242a77}.bar,.row{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}.row{border-top:1px solid #e2eaea;margin-top:14px;padding-top:14px}small{display:block;color:#536b70}button,input,select{font:inherit;border:1px solid #b9cccc;border-radius:6px;padding:7px 12px}button{background:white;color:#184e4d;cursor:pointer}button.primary{background:#12665e;border-color:#12665e;color:white}button:disabled{opacity:.55;cursor:wait}label{display:block;margin:12px 0}input[type=text],input[type=password],select{max-width:100%}button:focus-visible,input:focus-visible{outline:3px solid #58ac96}#msg,#error{white-space:pre-wrap;overflow-wrap:anywhere;color:#924819}.metric{font-size:30px;color:#116558}#overview{display:flex;gap:clamp(20px,7vw,90px);background:#e7f2ef}#choices label{padding:6px;background:#f3f7f6}code{overflow-wrap:anywhere}
+</style>
+<header><i class="logo"></i><b>盘栈</b><span>Linux 存储管理</span></header>
+<main><div class="bar"><h1>存储总览</h1><button id="refresh" hidden>重新扫描</button></div>
+<section id="login"><h2>连接本机存储服务</h2><form id="signin"><label>管理密钥 <input id="key" type="password" required autocomplete="current-password"></label><button class="primary">进入控制台</button></form></section>
+<p id="msg" role="status"></p><div id="panel" hidden><section id="overview"></section>
+<section><div class="bar"><h2>RAID 阵列</h2><button class="primary" id="create">创建阵列</button></div><div id="arrays"></div></section>
+<section><h2>物理磁盘</h2><div id="disks"></div></section></div></main>
+<dialog id="dlg"><form id="operation"><h2 id="title"></h2><label>阵列名称 <input type="text" id="nameField" required pattern="[a-z][a-z0-9_]{0,23}" placeholder="例如 storage"></label>
+<label id="levelLabel">RAID 级别 <select id="level"><option value="raid1">RAID 1 · 双盘镜像</option><option value="raid5">RAID 5 · 至少三盘</option><option value="raid6">RAID 6 · 至少四盘</option><option value="raid10">RAID 10 · 至少四盘，偶数</option></select></label>
+<div id="choices"></div><p id="notice"></p><label>再次输入阵列名称确认 <input type="text" id="confirmField" required autocomplete="off"></label><p id="error" role="alert"></p><div class="bar"><button type="button" id="cancel">取消</button><button id="submitBtn" class="primary">确认执行</button></div></form></dialog>
+<script>
+const $=id=>document.getElementById(id);
+let token=sessionStorage.getItem('key')||'', state, action, working=false, reading=false;
+const size=n=>n>=2**40?(n/2**40).toFixed(2)+' TiB':(n/2**30).toFixed(1)+' GiB';
+function node(tag,text){const e=document.createElement(tag);e.textContent=text;return e}
+async function api(path,body){
+ const r=await fetch('/api/'+path,{method:body?'POST':'GET',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:body&&JSON.stringify(body)});
+ const data=await r.json();if(!r.ok)throw Error(data.error);return data;
+}
+function row(parent,title,detail,end){const r=node('div','');r.className='row';const left=node('div','');left.append(node('b',title),node('small',detail));r.append(left,end);parent.append(r)}
+async function refresh(){
+ if(reading)return;reading=true;
+ try{state=await api('state');sessionStorage.setItem('key',token);$('key').value='';$('login').hidden=true;$('refresh').hidden=false;$('panel').hidden=false;
+ $('msg').textContent=state.busy?'正在执行存储操作':'';
+ const available=state.devices.filter(d=>!d.reason);
+ $('overview').replaceChildren();for(const [label,value] of [['物理磁盘',state.devices.length],['可用磁盘',available.length],['管理中的阵列',state.pools.length]]){const box=node('div','');const count=node('b',value);count.className='metric';box.append(count,node('small',label));$('overview').append(box)}
+ $('arrays').textContent=state.pools.length?'':'尚未创建阵列';$('disks').textContent=state.devices.length?'':'未发现整盘设备';
+ for(const a of state.pools){const b=node('button',a.cached?'移除 SSD 缓存':'添加 SSD 缓存');b.onclick=()=>openOp(a.cached?'uncache':'cache',a.name);row($('arrays'),a.name+' · '+a.level.toUpperCase(),[a.path,size(a.size),a.health,a.action,a.progress&&a.progress+'%',a.cached?'直写缓存':''].filter(Boolean).join(' / '),b)}
+ for(const d of state.devices)row($('disks'),d.name+' · '+(d.ssd?'SSD':'HDD'),[d.model,d.serial,size(d.size)].filter(Boolean).join(' / '),node('span',d.reason||'可用'));
+ }catch(e){$('msg').textContent=e.message;$('panel').hidden=true;$('login').hidden=false}finally{reading=false}
+}
+function openOp(kind,name=''){
+ action=kind;$('operation').reset();$('error').textContent='';$('title').textContent={create:'创建 RAID 阵列',cache:'添加 SSD 缓存',uncache:'移除 SSD 缓存'}[kind];
+ $('levelLabel').hidden=kind!=='create';$('nameField').value=name;$('nameField').readOnly=!!name;$('choices').replaceChildren();
+ if(kind!=='uncache'){const choices=state.devices.filter(d=>!d.reason&&(kind==='create'||d.ssd));if(!choices.length)$('choices').textContent='没有符合条件的空闲磁盘';
+ for(const d of choices){const l=node('label','');const c=node('input','');c.type=kind==='create'?'checkbox':'radio';c.name='disk';c.value=d.id;l.append(c,document.createTextNode(' '+d.name+' · '+size(d.size)+' · '+(d.serial||d.id)));$('choices').append(l)}}
+ $('notice').textContent={create:'所选磁盘将写入阵列元数据。请核对设备序列号，并确认数据已备份。',cache:'所选 SSD 将加入卷组，作为此阵列的直写缓存。',uncache:'系统将分离并删除缓存池。SSD 将保留在卷组中。'}[kind];$('dlg').showModal()
+}
+$('signin').onsubmit=e=>{e.preventDefault();token=$('key').value.trim();refresh()};
+$('create').onclick=()=>openOp('create');$('cancel').onclick=()=>$('dlg').close();$('refresh').onclick=refresh;
+$('dlg').oncancel=e=>{if(working)e.preventDefault()};
+$('operation').onsubmit=async e=>{e.preventDefault();if(working)return;working=true;$('cancel').disabled=$('submitBtn').disabled=true;
+ try{await api('change',{action,name:$('nameField').value,confirm:$('confirmField').value,level:$('level').value,ids:[...$('choices').querySelectorAll(':checked')].map(c=>c.value)});$('dlg').close();await refresh()}
+ catch(e){$('error').textContent=e.message}finally{working=false;$('cancel').disabled=$('submitBtn').disabled=false}};
+if(token)refresh();setInterval(()=>{if(!$('panel').hidden&&!$('dlg').open&&!document.hidden)refresh()},15000);
+</script></html>
