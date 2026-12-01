@@ -25,7 +25,21 @@ jobs:
             sleep 1
           done
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8787/api/state)" = 401
-          curl -fsS -H "Authorization: Bearer $(sudo cat /var/lib/raidweb/token)" http://127.0.0.1:8787/api/state | jq -e '(.devices|type)=="array" and (.pools|type)=="array"'
+          # Reach the service from a separate network namespace, over a virtual LAN.
+          sudo ip netns add raid-client
+          sudo ip link add raid-host type veth peer name raid-peer
+          sudo ip link set raid-peer netns raid-client
+          sudo ip addr add 192.0.2.1/30 dev raid-host
+          sudo ip link set raid-host up
+          sudo ip -n raid-client addr add 192.0.2.2/30 dev raid-peer
+          sudo ip -n raid-client link set raid-peer up
+          test "$(sudo ip netns exec raid-client curl --noproxy '*' -s --max-time 5 -o /dev/null -w '%{http_code}' http://192.0.2.1:8787/ || true)" = 000
+          sudo pkill -x raidweb
+          wait || true
+          sudo env RAID_LISTEN=192.0.2.1:8787 ./dist/raidweb >> "$RUNNER_TEMP/raidweb.log" 2>&1 &
+          sudo ip netns exec raid-client curl --noproxy '*' --retry 10 --retry-connrefused --retry-delay 1 -fsS --max-time 10 http://192.0.2.1:8787/ -o /dev/null
+          test "$(sudo ip netns exec raid-client curl --noproxy '*' -s --max-time 5 -o /dev/null -w '%{http_code}' http://192.0.2.1:8787/api/state)" = 401
+          sudo ip netns exec raid-client curl --noproxy '*' -fsS -H "Authorization: Bearer $(sudo cat /var/lib/raidweb/token)" http://192.0.2.1:8787/api/state | jq -e '(.devices|type)=="array" and (.pools|type)=="array"'
           sudo mv dist/raidweb dist/raidweb-${{ matrix.arch }}
           cd dist
           sha256sum raidweb-* > SHA256SUMS

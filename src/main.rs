@@ -51,13 +51,22 @@ fn main()->Result<()>{
         }
         None=>(), _=>anyhow::bail!("用法: raidweb [--version | --check-bundle]")
     }
-    let server=Server::http("127.0.0.1:8787").map_err(|e|anyhow::anyhow!("{e}")).context("绑定 127.0.0.1:8787")?;
+    let listen = match std::env::var("RAID_LISTEN") {
+        Ok(value) => value,
+        Err(std::env::VarError::NotPresent) => "127.0.0.1:8787".to_owned(),
+        Err(e) => return Err(e).context("读取 RAID_LISTEN"),
+    };
+    let address: std::net::SocketAddr = listen.parse().context("RAID_LISTEN 需要 IP 地址和端口")?;
+    ensure!(address.port() != 0, "监听端口必须大于零");
+    let server = Server::http(address)
+        .map_err(|e| anyhow::anyhow!("{e}"))
+        .with_context(|| format!("绑定 {address}"))?;
     // Set up the mount namespace on the serving thread before executing any helpers.
     runtime::setup()?;
     let auth=format!("Bearer {}",key()?);
     for module in ["dm_raid","dm_cache","dm_cache_smq"] {let _=runtime::run("/usr/sbin/modprobe",&[module]);}
     if let Err(e)=storage::activate(){eprintln!("激活已有卷组: {e:#}");}
-    println!("http://127.0.0.1:8787/   密钥见 RAID_TOKEN 或 /var/lib/raidweb/token");
+    println!("正在监听 {address}，密钥见 RAID_TOKEN 或 /var/lib/raidweb/token");
     for mut req in server.incoming_requests(){
         let (status,kind,body)=handle(&mut req,&auth).unwrap_or_else(|e|{
             eprintln!("{e:#}");(400,"application/json; charset=utf-8",json!({"error":format!("{e:#}")}).to_string())

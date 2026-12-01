@@ -12,7 +12,9 @@ chmod +x "raidweb-$(uname -m)"
 sudo "./raidweb-$(uname -m)"
 ```
 
-保持进程运行，在另一个终端用 `sudo cat /var/lib/raidweb/token` 查看首次生成的管理密钥，在浏览器打开 http://127.0.0.1:8787/ 。远程操作可在个人电脑执行 `ssh -N -L 8787:127.0.0.1:8787 user@server` 后打开同一地址。
+保持进程运行，在另一个终端用 `sudo cat /var/lib/raidweb/token` 查看首次生成的管理密钥。默认可在服务器上打开 http://127.0.0.1:8787/ 。
+
+自 0.2.1 起支持局域网直连。前台运行时执行 `sudo env RAID_LISTEN=管理网卡IP:8787 "./raidweb-$(uname -m)"`，将占位符换成服务器管理网卡的实际 IP。systemd 部署可编辑 `/etc/raidweb.env`，添加或更新 `RAID_LISTEN=管理网卡IP:8787`，然后执行 `sudo systemctl restart raidweb`。同一管理网络内的电脑即可打开 `http://管理网卡IP:8787/`。HTTP 会明文传输管理密钥，请将端口访问限制在可信管理网络。
 
 程序需要 root、Linux 挂载命名空间、可用的 device-mapper 及 /dev、/proc、/sys、/run。启动时会在私有 tmpfs 解包工具，再尝试加载宿主机内核的 dm-raid、dm-cache 和 dm-cache-smq 模块。内核及对应模块由宿主机提供。udev 的 /dev/disk/by-id 稳定标识用于核对写操作的目标。完整镜像随文件分发，启动时需要为解包预留数百 MiB 内存。
 
