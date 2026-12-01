@@ -5,6 +5,7 @@ permissions:
 jobs:
   build:
     strategy:
+      fail-fast: false
       matrix:
         include:
           - runner: ubuntu-24.04
@@ -17,6 +18,14 @@ jobs:
       - run: docker buildx build --output type=local,dest=dist .
       - run: |
           sudo ./dist/raidweb --check-bundle
+          sudo ./dist/raidweb > "$RUNNER_TEMP/raidweb.log" 2>&1 &
+          trap 'sudo pkill -x raidweb || true; cat "$RUNNER_TEMP/raidweb.log"' EXIT
+          for attempt in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:8787/ -o /dev/null 2>/dev/null; then break; fi
+            sleep 1
+          done
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8787/api/state)" = 401
+          curl -fsS -H "Authorization: Bearer $(sudo cat /var/lib/raidweb/token)" http://127.0.0.1:8787/api/state | jq -e '(.devices|type)=="array" and (.pools|type)=="array"'
           sudo mv dist/raidweb dist/raidweb-${{ matrix.arch }}
           cd dist
           sha256sum raidweb-* > SHA256SUMS

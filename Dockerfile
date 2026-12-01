@@ -10,7 +10,9 @@ COPY Cargo.toml index.html ./
 COPY src ./src
 ENV RAIDWEB_ARCHIVE=/runtime.tgz
 ENV RUSTFLAGS="-C target-feature=+crt-static"
-RUN cargo test --release && cargo build --release && strip target/release/raidweb && target/release/raidweb --version
+RUN triple="$(rustc -vV | sed -n 's/^host: //p')" && \
+    cargo test --release --target "$triple" && cargo build --release --target "$triple" && \
+    cp "target/$triple/release/raidweb" /raidweb && strip /raidweb && /raidweb --version
 
 FROM scratch
-COPY --from=build /src/target/release/raidweb /raidweb
+COPY --from=build /raidweb /raidweb
