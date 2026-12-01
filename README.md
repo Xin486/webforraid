@@ -1,39 +1,52 @@
-# 盘栈
+# 盘栈 · Linux RAID 控制台
 
-面向单台 Linux 主机的中文 RAID 控制台。使用 LVM RAID 和 dm-cache，将阵列作为标准块设备交给 Linux 使用。控制台每 15 秒刷新磁盘、阵列容量、同步进度和缓存状态。
+Rust 单文件程序，内置中文网页、LVM2、dmsetup、wipefs、缓存元数据工具及配套动态库。目标主机可离线运行。发行构建分别面向 x86_64 和 aarch64。
 
-## 安装与访问
+## 启动
 
-目标环境为 Debian 12、Ubuntu 24.04，使用 systemd、udev 和发行版内核。将项目复制到服务器，在项目目录执行：
-
-```sh
-sudo sh install.sh
-sudo cat /etc/raidweb.env
-```
-
-在服务器浏览器打开 http://127.0.0.1:8787/ ，输入等号后的密钥。远程管理时，在自己的电脑执行以下命令，将 user@server 换为 SSH 登录地址，保持 SSH 会话开启，然后在本机浏览器打开同一地址。
+在 [构建记录](https://github.com/Xin486/webforraid/actions/workflows/build.yml) 中打开成功的构建，根据 `uname -m` 下载对应 artifact，解压得到可执行文件和 SHA256SUMS。在解压目录执行：
 
 ```sh
-ssh -N -L 8787:127.0.0.1:8787 user@server
+sha256sum -c SHA256SUMS
+chmod +x "raidweb-$(uname -m)"
+sudo "./raidweb-$(uname -m)"
 ```
 
-## 使用
+保持进程运行，在另一个终端用 `sudo cat /var/lib/raidweb/token` 查看首次生成的管理密钥，在浏览器打开 http://127.0.0.1:8787/ 。远程操作可在个人电脑执行 `ssh -N -L 8787:127.0.0.1:8787 user@server` 后打开同一地址。
 
-1. 在物理磁盘清单核对型号、序列号和容量。候选盘需要稳定的 udev 标识。已分区、已挂载、有存储签名、有上层设备、可移动、识别出重复 WWN 或只读的设备会被排除。未识别的裸数据可能没有签名，选盘前请确认备份并独占这些设备。
-2. 选择“创建阵列”，设置名称、级别和成员盘。支持双盘 RAID 1、至少三盘 RAID 5、至少四盘 RAID 6 和偶数盘 RAID 10。按最小成员盘计算可用空间并预留元数据空间。再次输入名称后提交。
-3. 创建后，块设备路径为 `/dev/rw_<名称>/data`。文件系统创建、挂载及文件共享由系统管理员配置。现有 mdadm 阵列不纳入控制台管理。
-4. 选择“添加 SSD 缓存”，选取至少 1 GiB 的空闲 SSD。直写模式会将写入同步提交给源卷，缓存池使用 SSD 可用空间的约 90%。移除缓存会删除缓存池，SSD 仍属于卷组，需要管理员检查后才能从卷组释放。
+程序需要 root、Linux 挂载命名空间、可用的 device-mapper 及 /dev、/proc、/sys、/run。启动时会在私有 tmpfs 解包工具，再尝试加载宿主机内核的 dm-raid、dm-cache 和 dm-cache-smq 模块。内核及对应模块由宿主机提供。udev 的 /dev/disk/by-id 稳定标识用于核对写操作的目标。完整镜像随文件分发，启动时需要为解包预留数百 MiB 内存。
 
-## 维护
+## 安装为系统服务
 
-服务随系统启动。重复安装保留密钥和阵列。用 `sudo journalctl -u raidweb` 查看服务日志。
-
-存储操作串行执行，提交时再次扫描磁盘。LVM 多步操作若因断电、空间或设备错误而中断，已成功的步骤可能保留卷组或缓存池。遇到错误先使用以下只读命令核对实际设备和分配情况，再决定如何恢复。
+在项目目录使用随项目提供的 systemd 单元，把第一行的源路径替换为下载文件的位置：
 
 ```sh
-sudo lsblk -f
-sudo pvs -o pv_name,vg_name,pv_free
-sudo lvs -a -o vg_name,lv_name,segtype,devices,lv_health_status,copy_percent
+sudo install -m 0755 "/path/to/raidweb-$(uname -m)" /usr/local/sbin/raidweb
+sudo install -m 0644 raidweb.service /etc/systemd/system/raidweb.service
+sudo systemctl daemon-reload
+sudo systemctl enable raidweb
+sudo systemctl restart raidweb
 ```
 
-首次使用请在 Linux 虚拟机上使用空白虚拟盘验证创建、重启激活、缓存挂接及分离，然后再接入有价值的数据。
+升级旧 Node.js 服务可使用同一组命令。新服务读取已有 /etc/raidweb.env，并继续管理带 raidweb 标签的 rw_* 卷组。升级前核对备份，等待同步和缓存操作完成。启动时程序尝试激活带该标签的卷组，错误写入服务日志。对依赖这些卷的自动挂载应配置启动顺序。
+
+## 管理磁盘
+
+控制台读取 sysfs，列出硬件磁盘、容量和占用状态，通过内置 wipefs 检查签名。未识别的裸数据可能没有签名，请按序列号核对磁盘并独占所选设备。
+
+- RAID 1 使用两块盘，RAID 5 至少三块，RAID 6 至少四块，RAID 10 使用至少四块且为偶数的磁盘。可用容量按最小成员计算。
+- 新的数据卷位于 `/dev/rw_<名称>/data`。文件系统、挂载及网络共享由管理员配置。
+- SSD 缓存使用直写模式，缓存盘至少为 1 GiB。分离缓存后，SSD 仍属于卷组。
+- 刷新周期为 15 秒。写操作按请求顺序执行，每次重新核对候选盘。多步 LVM 操作中断可能留下部分完成的卷组或缓存池，先检查日志及磁盘状态再恢复。LVM 元数据备份位于 /var/lib/raidweb/backup 和 archive。
+
+## 从源码构建
+
+在与目标架构一致的 Linux Docker 构建机上执行：
+
+```sh
+docker buildx build --output type=local,dest=dist .
+./dist/raidweb --version
+sudo ./dist/raidweb --check-bundle
+```
+
+构建阶段使用网络下载 Rust 依赖和 Debian 工具。目标机器只需最终二进制文件。首次部署请使用空白测试盘验证创建、缓存和重启激活。

@@ -4,8 +4,8 @@ After=local-fs.target
 
 [Service]
 Type=simple
-EnvironmentFile=/etc/raidweb.env
-ExecStart=/usr/bin/node /opt/raidweb/server.js
+EnvironmentFile=-/etc/raidweb.env
+ExecStart=/usr/local/sbin/raidweb
 Restart=on-failure
 UMask=0077
 PrivateTmp=true

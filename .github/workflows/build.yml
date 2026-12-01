@@ -1,0 +1,26 @@
+name: Linux standalone binaries
+on: [push, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x86_64
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker buildx build --output type=local,dest=dist .
+      - run: |
+          sudo ./dist/raidweb --check-bundle
+          sudo mv dist/raidweb dist/raidweb-${{ matrix.arch }}
+          cd dist
+          sha256sum raidweb-* > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: raidweb-linux-${{ matrix.arch }}
+          path: dist/

@@ -26,11 +26,12 @@ function row(parent,title,detail,end){const r=node('div','');r.className='row';c
 async function refresh(){
  if(reading)return;reading=true;
  try{state=await api('state');sessionStorage.setItem('key',token);$('key').value='';$('login').hidden=true;$('refresh').hidden=false;$('panel').hidden=false;
- $('msg').textContent=state.busy?'正在执行存储操作':'';
+ $('msg').textContent=[!state.raid&&'内核未提供 dm-raid，无法创建阵列',!state.cache&&'内核未提供 dm-cache，无法添加缓存'].filter(Boolean).join('。');
+ $('create').disabled=!state.raid;
  const available=state.devices.filter(d=>!d.reason);
  $('overview').replaceChildren();for(const [label,value] of [['物理磁盘',state.devices.length],['可用磁盘',available.length],['管理中的阵列',state.pools.length]]){const box=node('div','');const count=node('b',value);count.className='metric';box.append(count,node('small',label));$('overview').append(box)}
  $('arrays').textContent=state.pools.length?'':'尚未创建阵列';$('disks').textContent=state.devices.length?'':'未发现整盘设备';
- for(const a of state.pools){const b=node('button',a.cached?'移除 SSD 缓存':'添加 SSD 缓存');b.onclick=()=>openOp(a.cached?'uncache':'cache',a.name);row($('arrays'),a.name+' · '+a.level.toUpperCase(),[a.path,size(a.size),a.health,a.action,a.progress&&a.progress+'%',a.cached?'直写缓存':''].filter(Boolean).join(' / '),b)}
+ for(const a of state.pools){const b=node('button',a.cached?'移除 SSD 缓存':'添加 SSD 缓存');b.disabled=!a.cached&&!state.cache;b.onclick=()=>openOp(a.cached?'uncache':'cache',a.name);row($('arrays'),a.name+' · '+a.level.toUpperCase(),[a.path,size(a.size),a.health,a.action,a.progress&&a.progress+'%',a.cached?'直写缓存':''].filter(Boolean).join(' / '),b)}
  for(const d of state.devices)row($('disks'),d.name+' · '+(d.ssd?'SSD':'HDD'),[d.model,d.serial,size(d.size)].filter(Boolean).join(' / '),node('span',d.reason||'可用'));
  }catch(e){$('msg').textContent=e.message;$('panel').hidden=true;$('login').hidden=false}finally{reading=false}
 }
